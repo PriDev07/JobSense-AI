@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +16,7 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     # Fixes the width of jobs.embedding. Changing it requires a new migration.
     embedding_dim: int = 384
+    gemini_api_key: SecretStr | None = None
     model_cache_dir: Path = Path("data/models")
 
     greenhouse_boards: str = (

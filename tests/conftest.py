@@ -6,6 +6,7 @@ The target database is wiped, so never point it at real data.
 
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 from collections.abc import Iterator, Sequence
@@ -56,7 +57,7 @@ def engine(migrated_engine: Engine) -> Engine:
 
 
 class FakeEmbedder:
-    """Deterministic vectors, and a record of what was embedded."""
+    """Bag-of-words vectors, so shared words mean higher similarity. Records documents."""
 
     model_name = "fake-model"
 
@@ -65,11 +66,15 @@ class FakeEmbedder:
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         self.texts.extend(texts)
+        return [self.embed_query(t) for t in texts]
+
+    def embed_query(self, query: str) -> list[float]:
         dim = get_settings().embedding_dim
-        return [
-            [byte / 255 for byte in (hashlib.sha256(t.encode()).digest() * dim)[:dim]]
-            for t in texts
-        ]
+        vector = [0.0] * dim
+        vector[0] = 0.01  # cosine distance is undefined for a zero vector
+        for word in re.findall(r"\w+", query.lower()):
+            vector[int(hashlib.sha256(word.encode()).hexdigest(), 16) % dim] += 1.0
+        return vector
 
 
 @pytest.fixture
