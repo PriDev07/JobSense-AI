@@ -1,0 +1,115 @@
+/** The only module that talks to the backend. */
+import type { z } from "zod";
+import { ApiError } from "./errors";
+import {
+  chatEventSchema,
+  chatHistorySchema,
+  jobDetailSchema,
+  matchResponseSchema,
+  preferencesResponseSchema,
+  searchResponseSchema,
+  similarResponseSchema,
+  type ChatEvent,
+  type Profile,
+} from "./schemas";
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(
+  /\/$/,
+  "",
+);
+
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, init);
+  } catch (error) {
+    // Aborted requests must stay recognisable so they are not shown as failures.
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    throw new ApiError("network", "The server could not be reached.");
+  }
+  if (response.ok) return response;
+  const body: unknown = await response.json().catch(() => null);
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  const message =
+    typeof detail === "string" ? detail : `The server answered with status ${response.status}.`;
+  if (response.status === 429) {
+    const retryAfter = Number(response.headers.get("Retry-After"));
+    throw new ApiError("rate_limit", message, 429, retryAfter || undefined);
+  }
+  throw new ApiError("http", message, response.status);
+}
+
+function parse<T>(schema: z.ZodType<T>, body: unknown): T {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  throw new ApiError("invalid_response", "The server sent an unexpected response.");
+}
+
+async function request<T>(schema: z.ZodType<T>, path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init);
+  return parse(schema, await response.json().catch(() => null));
+}
+
+const json = (body: unknown, signal?: AbortSignal): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+  signal,
+});
+
+export function searchJobs(params: URLSearchParams, signal?: AbortSignal) {
+  return request(searchResponseSchema, `/search?${params}`, { signal });
+}
+
+export function getJob(id: number, signal?: AbortSignal) {
+  return request(jobDetailSchema, `/jobs/${id}`, { signal });
+}
+
+export function getSimilarJobs(id: number, signal?: AbortSignal) {
+  return request(similarResponseSchema, `/jobs/${id}/similar`, { signal });
+}
+
+export type MatchInput = { rerank: boolean; limit: number } & (
+  { text: string } | { profile: Profile }
+);
+
+export function matchProfile(input: MatchInput, signal?: AbortSignal) {
+  return request(matchResponseSchema, "/match", json(input, signal));
+}
+
+export function getChatHistory(sessionId: string, signal?: AbortSignal) {
+  return request(chatHistorySchema, `/chat/${sessionId}`, { signal });
+}
+
+export function deletePreference(sessionId: string, key: string) {
+  return request(preferencesResponseSchema, `/chat/${sessionId}/preferences/${key}`, {
+    method: "DELETE",
+  });
+}
+
+/** Server-sent events from POST /chat/stream (EventSource cannot POST). */
+export async function* streamChat(
+  sessionId: string,
+  message: string,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  const response = await send("/chat/stream", json({ session_id: sessionId, message }, signal));
+  if (!response.body) throw new ApiError("invalid_response", "The server sent an empty reply.");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += value;
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) {
+        if (!frame.startsWith("data: ")) continue;
+        yield parse(chatEventSchema, JSON.parse(frame.slice("data: ".length)));
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
