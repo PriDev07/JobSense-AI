@@ -20,10 +20,17 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     model_cache_dir: Path = Path("data/models")
 
+    # Browser origins allowed to call the API, comma separated.
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
     greenhouse_boards: str = (
         "stripe,databricks,anthropic,cloudflare,gitlab,datadog,mongodb,"
         "elastic,figma,reddit,coinbase,brex,vercel,scaleai"
     )
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 
 @lru_cache

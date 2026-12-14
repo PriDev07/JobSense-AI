@@ -1,7 +1,7 @@
 """Keyword, semantic and hybrid search over active jobs."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from pydantic import BaseModel
@@ -25,10 +25,16 @@ class Mode(StrEnum):
     hybrid = "hybrid"
 
 
+class Sort(StrEnum):
+    relevance = "relevance"
+    newest = "newest"
+
+
 @dataclass(frozen=True)
 class Filters:
     remote: bool | None = None
     location: str | None = None
+    posted_within_days: int | None = None
 
     def conditions(self) -> list[ColumnElement[bool]]:
         conditions = [Job.is_active]
@@ -37,11 +43,14 @@ class Filters:
         if self.location:
             # autoescape: a literal "%" or "_" from the user must not act as a wildcard.
             conditions.append(Job.location.icontains(self.location, autoescape=True))
+        if self.posted_within_days is not None:
+            cutoff = datetime.now(UTC) - timedelta(days=self.posted_within_days)
+            conditions.append(Job.posted_at >= cutoff)
         return conditions
 
     @property
     def narrows(self) -> bool:
-        return self.remote is not None or bool(self.location)
+        return self.remote is not None or bool(self.location) or self.posted_within_days is not None
 
 
 class KeywordScore(BaseModel):
@@ -71,8 +80,14 @@ class Result(BaseModel):
     posted_at: datetime | None
     source: str
     url: str
+    tags: list[str]
     score: float
     scores: Scores
+
+
+class Page(BaseModel):
+    results: list[Result]
+    has_more: bool
 
 
 def keyword_search(
@@ -139,16 +154,22 @@ def reciprocal_rank_fusion(rankings: list[list[int]], k: int = RRF_K) -> dict[in
     return dict(sorted(scores.items(), key=lambda pair: (-pair[1], pair[0])))
 
 
-def search(
+def search_page(
     session: Session,
     query: str,
     mode: Mode,
     filters: Filters,
     limit: int,
     embedder: Embedder | None = None,
-) -> list[Result]:
-    """Run one search. `embedder` is required unless mode is keyword."""
-    depth = max(POOL, limit) if mode is Mode.hybrid else limit
+    offset: int = 0,
+    sort: Sort = Sort.relevance,
+) -> Page:
+    """One page of results. `embedder` is required unless mode is keyword.
+
+    Each list is POOL deep whatever the page, so paging never reshuffles results.
+    Sorting by date orders those best matches, not the whole index.
+    """
+    depth = max(POOL, offset + limit + 1)
     keyword: dict[int, KeywordScore] = {}
     semantic: dict[int, SemanticScore] = {}
     if mode is not Mode.semantic:
@@ -166,7 +187,14 @@ def search(
         ranked = {i: s.cosine_similarity for i, s in semantic.items()}
     else:
         ranked = rrf = reciprocal_rank_fusion([list(keyword), list(semantic)])
-    ids = list(ranked)[:limit]
+    ordered = list(ranked)
+    if sort is Sort.newest:
+        dates = dict(
+            session.execute(select(Job.id, Job.posted_at).where(Job.id.in_(ordered))).all()
+        )
+        oldest = datetime.min.replace(tzinfo=UTC)
+        ordered.sort(key=lambda i: dates[i] or oldest, reverse=True)
+    ids = ordered[offset : offset + limit]
 
     rows = session.execute(
         select(Job, Company.name).join(Company, Company.id == Job.company_id).where(Job.id.in_(ids))
@@ -186,6 +214,7 @@ def search(
                 posted_at=job.posted_at,
                 source=job.source,
                 url=job.url,
+                tags=job.tags,
                 score=ranked[job_id],
                 scores=Scores(
                     keyword=keyword.get(job_id),
@@ -194,4 +223,16 @@ def search(
                 ),
             )
         )
-    return results
+    return Page(results=results, has_more=len(ordered) > offset + limit)
+
+
+def search(
+    session: Session,
+    query: str,
+    mode: Mode,
+    filters: Filters,
+    limit: int,
+    embedder: Embedder | None = None,
+) -> list[Result]:
+    """The top `limit` results."""
+    return search_page(session, query, mode, filters, limit, embedder).results

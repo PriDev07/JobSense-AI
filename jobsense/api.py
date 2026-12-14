@@ -8,14 +8,17 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from jobsense.agent import Agent, ToolRecord, get_preferences
+from jobsense.config import get_settings
 from jobsense.db import make_engine
 from jobsense.embeddings import Embedder, get_embedder
+from jobsense.jobs import JobDetail, SimilarJob, get_job, similar_jobs
 from jobsense.llm import GeminiClient, LLMError, get_llm
 from jobsense.match import (
     RERANK_DEPTH,
@@ -27,9 +30,16 @@ from jobsense.match import (
     rank_jobs,
     rerank,
 )
-from jobsense.search import Filters, Mode, Result, search
+from jobsense.search import Filters, Mode, Result, Sort, search_page
 
 app = FastAPI(title="JobSense")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().allowed_origins,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type"],
+    expose_headers=["Retry-After"],
+)
 
 # uvicorn configures only its own loggers; this makes the tool call log visible.
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -75,7 +85,18 @@ class SearchResponse(BaseModel):
     query: str
     mode: Mode
     count: int
+    offset: int
+    has_more: bool
     results: list[Result]
+
+
+class SimilarResponse(BaseModel):
+    results: list[SimilarJob]
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
 
 
 @app.get("/search")
@@ -87,16 +108,48 @@ def search_endpoint(
     remote: bool | None = None,
     location: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
+    offset: Annotated[int, Query(ge=0, le=200)] = 0,
+    sort: Sort = Sort.relevance,
+    posted_within_days: Annotated[int | None, Query(ge=1, le=365)] = None,
 ) -> SearchResponse:
-    results = search(
+    page = search_page(
         session,
         q,
         mode,
-        Filters(remote=remote, location=location),
+        Filters(remote=remote, location=location, posted_within_days=posted_within_days),
         limit,
         None if mode is Mode.keyword else embedder_factory(),
+        offset=offset,
+        sort=sort,
     )
-    return SearchResponse(query=q, mode=mode, count=len(results), results=results)
+    return SearchResponse(
+        query=q,
+        mode=mode,
+        count=len(page.results),
+        offset=offset,
+        has_more=page.has_more,
+        results=page.results,
+    )
+
+
+@app.get("/jobs/{job_id}")
+def job_endpoint(job_id: int, session: Annotated[Session, Depends(get_session)]) -> JobDetail:
+    job = get_job(session, job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    return job
+
+
+@app.get("/jobs/{job_id}/similar")
+def similar_endpoint(
+    job_id: int,
+    session: Annotated[Session, Depends(get_session)],
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> SimilarResponse:
+    jobs = similar_jobs(session, job_id, limit)
+    if jobs is None:
+        raise HTTPException(404, "no such job")
+    return SimilarResponse(results=jobs)
 
 
 class MatchRequest(BaseModel):
