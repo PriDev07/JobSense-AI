@@ -82,7 +82,7 @@ To run one inside Docker: `make ingest RUN="docker compose run --rm api"`.
 ## Web app
 
 The frontend is a Next.js app in [`web/`](web/): search with shareable URLs, job detail, a
-side-by-side comparison of the three modes, profile matching, chat, evaluation and an about page.
+side-by-side comparison of the three modes, profile matching and chat.
 It needs Node 22 or newer and [pnpm](https://pnpm.io).
 
 ```bash

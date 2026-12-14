@@ -18,7 +18,6 @@ async function mockApi(page: Page, { delayMs = 0 } = {}) {
     if (pathname === "/jobs/1") {
       return json(route, { ...result, description: "Build APIs.", is_active: true });
     }
-    if (pathname === "/eval/results") return json(route, { available: false });
     return json(route, { detail: "not mocked" }, 404);
   });
 }
@@ -68,13 +67,6 @@ test("a slow server is explained", async ({ page }) => {
   });
 });
 
-test("no evaluation numbers without results", async ({ page }) => {
-  await mockApi(page);
-  await page.goto("/evaluation");
-  await expect(page.getByRole("heading", { name: "Not evaluated yet" })).toBeVisible();
-  await expect(page.getByRole("table")).toHaveCount(0);
-});
-
 test("theme can be switched and navigation works", async ({ page, isMobile }) => {
   await mockApi(page);
   await page.goto("/");
@@ -84,11 +76,11 @@ test("theme can be switched and navigation works", async ({ page, isMobile }) =>
   await expect(html).toHaveClass(wasDark ? /light/ : /dark/);
 
   if (isMobile) await page.getByRole("button", { name: "Open menu" }).click();
-  await page.getByRole("link", { name: "About" }).click();
-  await expect(page.getByRole("heading", { name: "How it works" })).toBeVisible();
+  await page.getByRole("link", { name: "Compare" }).click();
+  await expect(page.getByRole("heading", { name: "Compare search modes" })).toBeVisible();
 });
 
-for (const path of ["/", "/compare", "/match", "/chat", "/evaluation", "/about"]) {
+for (const path of ["/", "/compare", "/match", "/chat"]) {
   test(`${path} does not scroll sideways at 360px`, async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width: 360, height: 740 });
