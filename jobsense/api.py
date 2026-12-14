@@ -1,6 +1,8 @@
 """HTTP API: `uvicorn jobsense.api:app`."""
 
+import logging
 from collections.abc import Iterator
+from dataclasses import asdict
 from functools import lru_cache
 from typing import Annotated
 
@@ -9,6 +11,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from jobsense.agent import Agent, ToolRecord, get_preferences
 from jobsense.db import make_engine
 from jobsense.embeddings import Embedder, get_embedder
 from jobsense.llm import GeminiClient, LLMError, get_llm
@@ -25,6 +28,10 @@ from jobsense.match import (
 from jobsense.search import Filters, Mode, Result, search
 
 app = FastAPI(title="JobSense")
+
+# uvicorn configures only its own loggers; this makes the tool call log visible.
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("jobsense").setLevel(logging.INFO)
 
 
 @lru_cache
@@ -138,4 +145,34 @@ def match_endpoint(
         reranked=reranked,
         rerank_error=rerank_error,
         results=matches[: request.limit],
+    )
+
+
+class ChatRequest(BaseModel):
+    session_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    tool_calls: list[ToolRecord]
+    jobs: list[Result]
+    preferences: dict[str, str]
+
+
+@app.post("/chat")
+def chat_endpoint(
+    request: ChatRequest,
+    session: Annotated[Session, Depends(get_session)],
+    embedder_factory: Annotated[object, Depends(get_embedder_factory)],
+    llm: Annotated[GeminiClient, Depends(get_llm_client)],
+) -> ChatResponse:
+    """No authentication: anyone who knows a session_id can continue that conversation."""
+    try:
+        turn = Agent(session, llm, embedder_factory()).chat(request.session_id, request.message)
+    except LLMError as error:
+        raise HTTPException(502, f"chat failed: {error}") from error
+    return ChatResponse(
+        **asdict(turn) | {"jobs": turn.jobs},
+        preferences=get_preferences(session, request.session_id),
     )

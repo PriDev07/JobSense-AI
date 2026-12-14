@@ -51,7 +51,10 @@ def migrated_engine(database_url: str) -> Iterator[Engine]:
 def engine(migrated_engine: Engine) -> Engine:
     with migrated_engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE jobs, companies, ingestion_runs RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE jobs, companies, ingestion_runs, chat_messages, preferences, tool_calls "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     return migrated_engine
 

@@ -66,6 +66,31 @@ curl -X POST http://127.0.0.1:8000/match -H 'Content-Type: application/json' \
 The pasted text is sent to Google, whose free tier may use it to improve its products, so leave out
 contact details. JobSense does not store it.
 
+## Chat
+
+`POST /chat` is an agent with three tools: `search_jobs`, `get_job` and `save_preference`.
+
+```bash
+curl -X POST http://127.0.0.1:8000/chat -H 'Content-Type: application/json' \
+  -d '{"session_id": "demo", "message": "I only want remote jobs. Find Python backend roles."}'
+```
+
+- Messages, preferences and every tool call are stored in Postgres. The model sees the last 10
+  turns.
+- Saved `remote_only` and `location` are applied to searches by the server, so they hold even if
+  the model forgets. `seniority`, `role` and `skills` are only shown to the model.
+- Tool arguments are validated with Pydantic; a bad call returns a structured error to the model.
+- Posting text reaches the model, so the prompt marks it as untrusted. That is a mitigation, not a
+  guarantee against prompt injection; the tools can only change the session's own preferences.
+- There is no authentication: anyone who knows a `session_id` can continue the conversation.
+
+`tests/test_agent.py` checks the plumbing with a scripted fake model. Whether the real model picks
+the right tool is checked separately, and needs a key:
+
+```bash
+RUN_LIVE_TESTS=1 uv run pytest tests/test_agent_live.py
+```
+
 ## Evaluate
 
 30 queries in `eval/queries.jsonl`, scored by recall@10, nDCG@10 and MRR for each mode.
