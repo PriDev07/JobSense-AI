@@ -13,6 +13,8 @@ from jobsense.models import Job
 EVAL_DIR = Path("eval")
 QUERIES = EVAL_DIR / "queries.jsonl"
 SHEET = EVAL_DIR / "to_label.csv"  # not committed: contains posting text
+# Extra rows needed to evaluate the reranker, which looks past the top 10.
+RERANK_SHEET = EVAL_DIR / "to_label_rerank.csv"
 QRELS = EVAL_DIR / "qrels.csv"
 CORPUS = EVAL_DIR / "corpus.json"
 RESULTS = EVAL_DIR / "results.md"
@@ -28,8 +30,8 @@ def job_key(source: str, source_id: str) -> str:
     return f"{source}/{source_id}"
 
 
-def load_queries(path: Path = QUERIES) -> dict[str, str]:
-    lines = path.read_text().splitlines()
+def load_queries(path: Path | None = None) -> dict[str, str]:
+    lines = (path or QUERIES).read_text().splitlines()
     return {row["id"]: row["query"] for row in map(json.loads, filter(None, lines))}
 
 

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     # Fixes the width of jobs.embedding. Changing it requires a new migration.
     embedding_dim: int = 384
     gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-3.5-flash-lite"
     model_cache_dir: Path = Path("data/models")
 
     greenhouse_boards: str = (

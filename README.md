@@ -46,6 +46,26 @@ SQL. Every result carries its rank and score from each list that found it. Inter
 Embeddings default to a local `bge-small-en-v1.5`. A Gemini option is described in
 `.env.example`; it is covered by mocked tests only and has not been run against the live API.
 
+## Match a resume
+
+`POST /match` needs `GEMINI_API_KEY` in `.env` (free tier).
+
+```bash
+curl -X POST http://127.0.0.1:8000/match -H 'Content-Type: application/json' \
+  -d '{"text": "CS student, Python and Postgres, wants a remote backend internship", "limit": 5}'
+```
+
+1. Gemini extracts skills, seniority, roles, locations and remote preference as schema-constrained
+   JSON, validated by Pydantic with one retry.
+2. Candidates are scored `0.6 * similarity + 0.4 * skill overlap`, plus 0.05 for a wanted location
+   and minus 0.25 for a title at the wrong seniority. "Remote only" is a hard filter. These weights
+   are hand-picked and have not been tuned or evaluated.
+3. Unless `"rerank": false`, Gemini re-orders the top 20 and writes one sentence per job. It is told
+   to use only the posting and the profile; nothing verifies that it did.
+
+The pasted text is sent to Google, whose free tier may use it to improve its products, so leave out
+contact details. JobSense does not store it.
+
 ## Evaluate
 
 30 queries in `eval/queries.jsonl`, scored by recall@10, nDCG@10 and MRR for each mode.
@@ -55,6 +75,11 @@ uv run python -m jobsense.eval.label export   # pool the top 10 of each mode int
 uv run python -m jobsense.eval.label save     # after labeling by hand: writes eval/qrels.csv
 uv run python -m jobsense.eval                # writes eval/results.md
 ```
+
+To measure the reranker too, label the extra candidates it can promote
+(`python -m jobsense.eval.label extra`, then fill `eval/to_label_rerank.csv` and `save`) and run
+`python -m jobsense.eval --rerank`. That scores the reranker with the search query standing in for a
+profile, so it says nothing about the `/match` weights.
 
 Labels are made by hand following `eval/LABELING.md`; nothing is auto-labeled. The sheet is shuffled
 and does not say which mode found a job.

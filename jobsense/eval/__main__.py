@@ -1,6 +1,11 @@
-"""`python -m jobsense.eval`: score every search mode against eval/qrels.csv."""
+"""`python -m jobsense.eval`: score every search mode against eval/qrels.csv.
 
+`--rerank` also scores hybrid search followed by the LLM reranker.
+"""
+
+import argparse
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -11,27 +16,60 @@ from jobsense.db import make_engine
 from jobsense.embeddings import Embedder, get_embedder
 from jobsense.eval import files
 from jobsense.eval.metrics import ndcg_at_k, recall_at_k, reciprocal_rank
+from jobsense.llm import GeminiClient, get_llm
+from jobsense.match import RERANK_DEPTH, RerankItem, rerank
 from jobsense.models import Job
-from jobsense.search import Filters, Mode, search
+from jobsense.search import Filters, Mode, Result, search
 
 K = 10
+RERANKED = "hybrid+rerank"
 METRICS = {f"recall@{K}": recall_at_k, f"nDCG@{K}": ndcg_at_k, f"MRR@{K}": reciprocal_rank}
 
 
 @dataclass
 class Report:
     # query_id -> mode -> metric -> value
-    scores: dict[str, dict[Mode, dict[str, float]]] = field(default_factory=dict)
+    scores: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
     relevant: dict[str, int] = field(default_factory=dict)
     no_relevant: list[str] = field(default_factory=list)
     unlabeled: list[str] = field(default_factory=list)
-    unjudged: dict[Mode, int] = field(default_factory=lambda: dict.fromkeys(Mode, 0))
+    unjudged: dict[str, int] = field(default_factory=lambda: dict.fromkeys(Mode, 0))
+
+    @property
+    def modes(self) -> list[str]:
+        return list(self.unjudged)
+
+
+Reranker = Callable[[str, list[Result]], list[Result]]
+
+
+def llm_reranker(session: Session, llm: GeminiClient) -> Reranker:
+    """Rerank search results, using the query as the candidate description."""
+
+    def run(query: str, results: list[Result]) -> list[Result]:
+        ids = [r.id for r in results]
+        rows = session.execute(select(Job.id, Job.description).where(Job.id.in_(ids)))
+        descriptions = dict(rows.all())
+        items = [
+            RerankItem(r.id, r.title, r.company, r.location, r.remote, descriptions[r.id])
+            for r in results
+        ]
+        by_id = {r.id: r for r in results}
+        return [by_id[j.job_id] for j in rerank(llm, f"Searching for: {query}", items)]
+
+    return run
 
 
 def evaluate(
-    session: Session, queries: dict[str, str], labels: files.Labels, embedder: Embedder
+    session: Session,
+    queries: dict[str, str],
+    labels: files.Labels,
+    embedder: Embedder,
+    reranker: Reranker | None = None,
 ) -> Report:
     report = Report()
+    if reranker:
+        report.unjudged[RERANKED] = 0
     rows = session.execute(select(Job.id, Job.source, Job.source_id))
     keys = {row.id: files.job_key(row.source, row.source_id) for row in rows}
     for query_id, query in queries.items():
@@ -45,8 +83,11 @@ def evaluate(
             continue
         report.relevant[query_id] = sum(grade > 0 for grade in grades.values())
         report.scores[query_id] = {}
-        for mode in Mode:
-            results = search(session, query, mode, Filters(), K, embedder)
+        runs = {m: search(session, query, m, Filters(), K, embedder) for m in Mode}
+        if reranker:
+            pool = search(session, query, Mode.hybrid, Filters(), RERANK_DEPTH, embedder)
+            runs[RERANKED] = reranker(query, pool)[:K] if pool else []
+        for mode, results in runs.items():
             ranking = [keys[r.id] for r in results]
             report.unjudged[mode] += sum(key not in grades for key in ranking)
             report.scores[query_id][mode] = {
@@ -55,7 +96,7 @@ def evaluate(
     return report
 
 
-def mean(report: Report, mode: Mode, metric: str) -> float:
+def mean(report: Report, mode: str, metric: str) -> float:
     return sum(s[mode][metric] for s in report.scores.values()) / len(report.scores)
 
 
@@ -68,7 +109,7 @@ def to_markdown(report: Report, queries: dict[str, str], context: str) -> str:
         "| mode | " + " | ".join(METRICS) + " | unjudged in top 10 |",
         "|---" * (len(METRICS) + 2) + "|",
     ]
-    for mode in Mode:
+    for mode in report.modes:
         values = " | ".join(f"{mean(report, mode, m):.3f}" for m in METRICS)
         lines.append(f"| {mode} | {values} | {report.unjudged[mode]} |")
     lines += [
@@ -77,6 +118,11 @@ def to_markdown(report: Report, queries: dict[str, str], context: str) -> str:
         "index, and cannot reach 1.0 for a query with more than 10 relevant jobs. nDCG uses",
         "gain 2^grade - 1. Unjudged jobs count as irrelevant.",
     ]
+    if any(report.unjudged.values()):
+        lines += [
+            "",
+            "**Some results were never judged, so modes with more of them are understated.**",
+        ]
     if report.no_relevant:
         lines += ["", f"Excluded, no relevant job judged: {', '.join(report.no_relevant)}."]
     if report.unlabeled:
@@ -87,11 +133,11 @@ def to_markdown(report: Report, queries: dict[str, str], context: str) -> str:
         "",
         f"## Per query ({ndcg}, worst hybrid first)",
         "",
-        "| id | query | relevant | " + " | ".join(Mode) + " |",
-        "|---|---|---" + "|---" * len(Mode) + "|",
+        "| id | query | relevant | " + " | ".join(report.modes) + " |",
+        "|---|---|---" + "|---" * len(report.modes) + "|",
     ]
     for query_id in sorted(report.scores, key=lambda q: report.scores[q][Mode.hybrid][ndcg]):
-        values = " | ".join(f"{report.scores[query_id][mode][ndcg]:.3f}" for mode in Mode)
+        values = " | ".join(f"{report.scores[query_id][mode][ndcg]:.3f}" for mode in report.modes)
         lines.append(
             f"| {query_id} | {queries[query_id]} | {report.relevant[query_id]} | {values} |"
         )
@@ -99,6 +145,11 @@ def to_markdown(report: Report, queries: dict[str, str], context: str) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(prog="python -m jobsense.eval")
+    parser.add_argument(
+        "--rerank", action="store_true", help="also score the LLM reranker (needs GEMINI_API_KEY)"
+    )
+    args = parser.parse_args()
     labels = files.parse_labels(files.read_rows(files.QRELS))
     if not labels:
         raise SystemExit(
@@ -109,7 +160,9 @@ def main() -> None:
     embedder = get_embedder()
     with Session(make_engine()) as session:
         fingerprint = files.corpus_fingerprint(session)
-        report = evaluate(session, queries, labels, embedder)
+        llm = get_llm() if args.rerank else None
+        reranker = llm_reranker(session, llm) if llm else None
+        report = evaluate(session, queries, labels, embedder, reranker)
     if not report.scores:
         raise SystemExit("No query has a relevant labeled job yet.")
 
@@ -123,6 +176,8 @@ def main() -> None:
         f"{fingerprint['active_jobs']:,} active jobs (set `{fingerprint['sha256'][:12]}`), "
         f"embeddings `{get_settings().embedding_model}`."
     )
+    if llm:
+        context += f" Reranker `{llm.model}`, given the search query as the candidate."
     markdown = to_markdown(report, queries, context)
     files.RESULTS.write_text(markdown)
     print(markdown)
