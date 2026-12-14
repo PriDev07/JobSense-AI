@@ -43,7 +43,8 @@ class ScriptedModel:
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(json.loads(request.content))
         content = {"role": "model", "parts": [self.parts.pop(0)]}
-        return httpx.Response(200, json={"candidates": [{"content": content}]})
+        chunk = json.dumps({"candidates": [{"content": content}]})
+        return httpx.Response(200, text=f"data: {chunk}\n\n")
 
     def tool_result(self, index: int = -1) -> dict:
         return self.requests[index]["contents"][-1]["parts"][0]["functionResponse"]["response"]
@@ -195,3 +196,54 @@ def test_chat_endpoint(indexed: Engine, embedder) -> None:
     assert body["reply"] == "One job." and len(body["jobs"]) == 1
     assert body["tool_calls"][0]["name"] == "search_jobs"
     assert bad.status_code == 422
+
+
+def test_stream_history_and_preference_removal(indexed: Engine, embedder) -> None:
+    model = ScriptedModel(
+        call("save_preference", key="location", value="Berlin"),
+        call("search_jobs", query="backend"),
+        say("One in Berlin."),
+    )
+
+    def session():
+        with Session(indexed) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = session
+    app.dependency_overrides[get_embedder_factory] = lambda: lambda: embedder
+    app.dependency_overrides[get_llm_client] = lambda: model.llm
+    try:
+        client = TestClient(app)
+        stream = client.post("/chat/stream", json={"session_id": "s9", "message": "Berlin only"})
+        stored = client.get("/chat/s9").json()
+        removed = client.delete("/chat/s9/preferences/location").json()
+    finally:
+        app.dependency_overrides.clear()
+
+    events = [json.loads(line[6:]) for line in stream.text.splitlines() if line]
+    assert [e["type"] for e in events] == [
+        "tool_start",
+        "tool_end",
+        "tool_start",
+        "tool_end",
+        "text",
+        "done",
+    ]
+    assert events[3]["jobs"][0]["title"] == "Backend Engineer Office"
+
+    user, assistant = stored["messages"]
+    assert (user["text"], assistant["text"]) == ("Berlin only", "One in Berlin.")
+    assert [c["name"] for c in assistant["tool_calls"]] == ["save_preference", "search_jobs"]
+    assert assistant["jobs"][0]["title"] == "Backend Engineer Office"
+    assert stored["preferences"] == {"location": "Berlin"}
+    assert removed == {"preferences": {}}
+
+
+def test_stream_reports_model_failure_as_an_event(indexed: Engine, embedder) -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(429))
+    llm = GeminiClient("test", "k", httpx.Client(transport=transport), backoff_seconds=0)
+
+    with Session(indexed) as session, pytest.raises(LLMError) as error:
+        Agent(session, llm, embedder).chat("s1", "hi")
+
+    assert error.value.rate_limited

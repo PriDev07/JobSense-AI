@@ -1,5 +1,6 @@
 """HTTP API: `uvicorn jobsense.api:app`."""
 
+import json
 import logging
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -8,13 +9,21 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from jobsense.agent import Agent, ToolRecord, get_preferences
+from jobsense.agent import (
+    Agent,
+    ToolRecord,
+    Turn,
+    delete_preference,
+    get_preferences,
+    history,
+)
 from jobsense.config import get_settings
 from jobsense.db import make_engine
 from jobsense.embeddings import Embedder, get_embedder
@@ -233,8 +242,12 @@ def match_endpoint(
     )
 
 
+SESSION_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+SessionId = Annotated[str, PathParam(pattern=SESSION_PATTERN)]
+
+
 class ChatRequest(BaseModel):
-    session_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    session_id: Annotated[str, StringConstraints(pattern=SESSION_PATTERN)]
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 
@@ -261,3 +274,50 @@ def chat_endpoint(
         **asdict(turn) | {"jobs": turn.jobs},
         preferences=get_preferences(session, request.session_id),
     )
+
+
+@app.post("/chat/stream", dependencies=[Depends(llm_rate_limit)])
+def chat_stream_endpoint(
+    request: ChatRequest,
+    session: Annotated[Session, Depends(get_session)],
+    embedder_factory: Annotated[object, Depends(get_embedder_factory)],
+    llm: Annotated[GeminiClient, Depends(get_llm_client)],
+) -> StreamingResponse:
+    """The same turn as /chat, sent as server-sent events while it happens."""
+    agent = Agent(session, llm, embedder_factory())
+
+    def events() -> Iterator[str]:
+        try:
+            for event in agent.events(request.session_id, request.message, Turn()):
+                yield f"data: {json.dumps(event)}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        except LLMError as error:
+            # The 200 is already sent, so the failure travels as an event.
+            status = 429 if error.rate_limited else 502
+            failure = {"type": "error", "status": status, "message": str(error)}
+            yield f"data: {json.dumps(failure)}\n\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/chat/{session_id}")
+def chat_history_endpoint(
+    session_id: SessionId, session: Annotated[Session, Depends(get_session)]
+) -> dict:
+    """No authentication: the session id is the only thing protecting a conversation."""
+    return {
+        "messages": history(session, session_id),
+        "preferences": get_preferences(session, session_id),
+    }
+
+
+@app.delete("/chat/{session_id}/preferences/{key}")
+def delete_preference_endpoint(
+    session_id: SessionId, key: str, session: Annotated[Session, Depends(get_session)]
+) -> dict[str, dict[str, str]]:
+    delete_preference(session, session_id, key)
+    return {"preferences": get_preferences(session, session_id)}

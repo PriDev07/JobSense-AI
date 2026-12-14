@@ -1,7 +1,8 @@
 """A job search assistant: Gemini function calling over three tools, with memory."""
 
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -10,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from jobsense.embeddings import Embedder
+from jobsense.jobs import JobSummary, summary_fields
 from jobsense.llm import GeminiClient, LLMError
 from jobsense.models import ChatMessage, Company, Job, Preference, ToolCall
 from jobsense.search import Filters, Mode, Result, search
@@ -101,6 +103,73 @@ def get_preferences(session: Session, session_id: str) -> dict[str, str]:
         select(Preference.key, Preference.value).where(Preference.session_id == session_id)
     )
     return dict(rows.all())
+
+
+def job_summaries(results: list[Result]) -> list[dict]:
+    fields = set(JobSummary.model_fields)
+    return [r.model_dump(mode="json", include=fields) for r in results]
+
+
+def delete_preference(session: Session, session_id: str, key: str) -> None:
+    session.execute(
+        delete(Preference).where(Preference.session_id == session_id, Preference.key == key)
+    )
+    session.commit()
+
+
+def history(session: Session, session_id: str) -> list[dict]:
+    """The stored conversation as the user saw it: one message per side of each turn."""
+    rows = session.execute(
+        select(ChatMessage.turn, ChatMessage.content)
+        .where(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.id)
+    ).all()
+    turns: dict[int, list[dict]] = {}
+    for row in rows:
+        turns.setdefault(row.turn, []).append(row.content)
+
+    messages: list[dict] = []
+    found: list[list[int]] = []  # job ids per assistant message
+    for contents in turns.values():
+        first, *rest = contents
+        text = "".join(p.get("text", "") for p in first["parts"])
+        messages.append({"role": "user", "text": text, "tool_calls": []})
+        found.append([])
+        reply, calls, ids = "", [], []
+        for content in rest:
+            for part in content["parts"]:
+                if "functionCall" in part:
+                    call = part["functionCall"]
+                    calls.append(
+                        {"name": call["name"], "args": call.get("args") or {}, "error": None}
+                    )
+                elif "functionResponse" in part:
+                    response = part["functionResponse"]["response"]
+                    # Responses arrive in the order the calls were made.
+                    pending = next(c for c in calls if "done" not in c)
+                    pending["done"] = True
+                    pending["error"] = response.get("error")
+                    if pending["name"] == "search_jobs" and "jobs" in response:
+                        ids = [job["id"] for job in response["jobs"]]
+                elif content["role"] == "model" and not part.get("thought"):
+                    reply += part.get("text", "")
+        for call in calls:
+            call.pop("done", None)
+        messages.append({"role": "assistant", "text": reply, "tool_calls": calls})
+        found.append(ids)
+
+    wanted = {i for ids in found for i in ids}
+    jobs = {
+        job.id: JobSummary(**summary_fields(job, company)).model_dump(mode="json")
+        for job, company in session.execute(
+            select(Job, Company.name)
+            .join(Company, Company.id == Job.company_id)
+            .where(Job.id.in_(wanted))
+        )
+    }
+    for message, ids in zip(messages, found, strict=True):
+        message["jobs"] = [jobs[i] for i in ids if i in jobs]
+    return messages
 
 
 class Agent:
@@ -225,32 +294,50 @@ class Agent:
         return list(contents), latest + 1
 
     def chat(self, session_id: str, message: str) -> Turn:
-        history, number = self._history(session_id)
+        """Run one turn to completion."""
         turn = Turn()
+        for _ in self.events(session_id, message, turn):
+            pass
+        return turn
+
+    def events(self, session_id: str, message: str, turn: Turn) -> Iterator[dict]:
+        """Run one turn, yielding progress as it happens and filling in `turn`."""
+        history, number = self._history(session_id)
         new: list[dict] = [{"role": "user", "parts": [{"text": message}]}]
         for _ in range(MAX_TOOL_ROUNDS + 1):
             saved = get_preferences(self.session, session_id)
-            data = self.llm.generate(
-                {
-                    "systemInstruction": {"parts": [{"text": f"{SYSTEM}{saved or 'none'}"}]},
-                    "contents": history + new,
-                    "tools": [{"functionDeclarations": DECLARATIONS}],
-                }
-            )
-            try:
-                content = data["candidates"][0]["content"]
-                parts = content["parts"]
-            except (KeyError, IndexError) as error:
-                raise LLMError("Gemini returned no content") from error
-            new.append(content)  # unchanged, to keep thought signatures
+            body = {
+                "systemInstruction": {"parts": [{"text": f"{SYSTEM}{saved or 'none'}"}]},
+                "contents": history + new,
+                "tools": [{"functionDeclarations": DECLARATIONS}],
+            }
+            parts = []
+            for part in self.llm.stream(body):
+                parts.append(part)
+                if part.get("text") and not part.get("thought"):
+                    turn.reply += part["text"]
+                    yield {"type": "text", "delta": part["text"]}
+            if not parts:
+                raise LLMError("Gemini returned no content")
+            # Parts are stored as received, to keep thought signatures.
+            new.append({"role": "model", "parts": parts})
 
             calls = [p["functionCall"] for p in parts if "functionCall" in p]
             if not calls:
-                turn.reply = "".join(p.get("text", "") for p in parts if not p.get("thought"))
                 break
             responses = []
             for call in calls:
-                result = self.run_tool(session_id, call["name"], call.get("args") or {}, turn)
+                args = call.get("args") or {}
+                yield {"type": "tool_start", "name": call["name"], "args": args}
+                result = self.run_tool(session_id, call["name"], args, turn)
+                record = turn.tool_calls[-1]
+                searched = call["name"] == "search_jobs" and record.error is None
+                yield {
+                    "type": "tool_end",
+                    "call": asdict(record),
+                    "jobs": job_summaries(turn.jobs) if searched else [],
+                    "preferences": get_preferences(self.session, session_id),
+                }
                 response = {"name": call["name"], "response": result}
                 if "id" in call:
                     response["id"] = call["id"]
@@ -264,4 +351,3 @@ class Agent:
             [ChatMessage(session_id=session_id, turn=number, content=c) for c in new]
         )
         self.session.commit()
-        return turn

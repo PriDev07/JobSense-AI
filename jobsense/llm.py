@@ -1,6 +1,8 @@
 """A small Gemini client for schema-constrained JSON."""
 
+import json
 import time
+from collections.abc import Iterator
 from typing import Any, TypeVar
 
 import httpx
@@ -53,6 +55,34 @@ class GeminiClient:
                     )
             time.sleep(self._backoff * 2**attempt)
         raise AssertionError("unreachable")
+
+    def stream(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        """Yield the reply's content parts as they arrive.
+
+        Only failures before the first byte are retried: a half-sent reply cannot be.
+        """
+        url = f"{API_URL}/{self.model}:streamGenerateContent"
+        for attempt in range(ATTEMPTS):
+            try:
+                with self._client.stream(
+                    "POST", url, params={"alt": "sse"}, headers=self._headers, json=body
+                ) as response:
+                    if response.is_success:
+                        for line in response.iter_lines():
+                            if not line.startswith("data: "):
+                                continue
+                            candidate = json.loads(line[6:]).get("candidates", [{}])[0]
+                            yield from candidate.get("content", {}).get("parts", [])
+                        return
+                    retryable = response.status_code == 429 or response.status_code >= 500
+                    if not retryable or attempt == ATTEMPTS - 1:
+                        raise LLMError(
+                            f"Gemini returned HTTP {response.status_code}",
+                            rate_limited=response.status_code == 429,
+                        )
+            except httpx.TransportError as error:
+                raise LLMError(f"Gemini unreachable: {error}") from error
+            time.sleep(self._backoff * 2**attempt)
 
     def generate_json(
         self,
