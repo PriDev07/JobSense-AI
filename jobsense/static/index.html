@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobSense</title>
+<style>
+  :root { --bg: #f7f7f5; --card: #fff; --text: #1d1d1b; --muted: #66665f; --line: #deded8; --accent: #175c4c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171715; --card: #21211e; --text: #ececea; --muted: #a0a098; --line: #383833; --accent: #6fc7b0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 24px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  header { grid-column: 1 / -1; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  h2 { margin: 0 0 8px; font-size: 1.05rem; }
+  input, select, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  button { background: var(--accent); border-color: var(--accent); color: var(--bg); cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .grow { flex: 1 1 220px; min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+  .card a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .meta, .note { color: var(--muted); font-size: .85rem; }
+  #log { max-height: 60vh; overflow-y: auto; margin-bottom: 8px; }
+  .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.user { border-color: var(--accent); }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>JobSense</h1>
+    <div class="note">Listings from Remotive, Arbeitnow and public Greenhouse boards. Titles link to the original posting.</div>
+  </header>
+
+  <section aria-labelledby="search-title">
+    <h2 id="search-title">Search</h2>
+    <form id="search">
+      <input class="grow" name="q" placeholder="backend python internship" required maxlength="300" aria-label="Search query">
+      <select name="mode" aria-label="Search mode">
+        <option value="hybrid">Hybrid</option>
+        <option value="keyword">Keyword</option>
+        <option value="semantic">Semantic</option>
+      </select>
+      <select name="remote" aria-label="Remote filter">
+        <option value="">Remote or not</option>
+        <option value="true">Remote only</option>
+        <option value="false">On-site only</option>
+      </select>
+      <input name="location" placeholder="Location" maxlength="100" aria-label="Location filter">
+      <button>Search</button>
+    </form>
+    <div id="status" class="note" role="status"></div>
+    <div id="results"></div>
+  </section>
+
+  <section aria-labelledby="chat-title">
+    <h2 id="chat-title">Chat</h2>
+    <div class="note" id="prefs">No saved preferences.</div>
+    <div id="log" aria-live="polite"></div>
+    <form id="chat">
+      <input class="grow" name="message" placeholder="I only want remote jobs" required maxlength="4000" aria-label="Message">
+      <button>Send</button>
+    </form>
+    <div class="note">Chat needs a GEMINI_API_KEY on the server. Messages are sent to Google.</div>
+  </section>
+</main>
+
+<script>
+// Job text comes from third parties: it is only ever set with textContent, never innerHTML.
+const $ = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function scoreLine(scores) {
+  const parts = [];
+  if (scores.keyword) parts.push(`keyword #${scores.keyword.rank}${scores.keyword.matched_all_terms ? " (all words)" : ""}`);
+  if (scores.semantic) parts.push(`semantic #${scores.semantic.rank} (${scores.semantic.cosine_similarity.toFixed(2)})`);
+  if (scores.rrf != null) parts.push(`fused ${scores.rrf.toFixed(4)}`);
+  return parts.join(" · ");
+}
+
+function jobCard(job) {
+  const card = el("div", "card");
+  const link = el("a", "", job.title);
+  if (/^https?:\/\//i.test(job.url)) {
+    link.href = job.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+  const facts = [job.company, job.location, job.remote ? "remote" : "", job.salary, `via ${job.source}`, `id ${job.id}`];
+  card.append(link, el("div", "meta", facts.filter(Boolean).join(" · ")), el("div", "meta", scoreLine(job.scores)));
+  return card;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${response.status})`);
+  }
+  return body;
+}
+
+$("search").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const params = new URLSearchParams([...new FormData(event.target)].filter(([, v]) => v !== ""));
+  $("status").textContent = "Searching…";
+  $("results").replaceChildren();
+  try {
+    const data = await api(`/search?${params}`);
+    $("status").textContent = data.count ? `${data.count} results` : "No jobs match.";
+    $("results").replaceChildren(...data.results.map(jobCard));
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+});
+
+let sessionId = localStorage.getItem("jobsense-session");
+if (!sessionId) {
+  sessionId = crypto.randomUUID();
+  localStorage.setItem("jobsense-session", sessionId);
+}
+
+function say(className, text) {
+  const node = el("div", `card ${className}`, text);
+  $("log").append(node);
+  $("log").scrollTop = $("log").scrollHeight;
+  return node;
+}
+
+$("chat").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = event.target.message;
+  const button = event.target.querySelector("button");
+  const message = input.value.trim();
+  if (!message) return;
+  say("msg user", message);
+  input.value = "";
+  button.disabled = true;
+  const pending = say("msg note", "Thinking…");
+  try {
+    const data = await api("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId, message }),
+    });
+    pending.remove();
+    if (data.tool_calls.length) say("note", `Tools used: ${data.tool_calls.map((c) => c.name).join(", ")}`);
+    say("msg", data.reply);
+    data.jobs.forEach((job) => $("log").append(jobCard(job)));
+    const prefs = Object.entries(data.preferences).map(([k, v]) => `${k}: ${v}`);
+    $("prefs").textContent = prefs.length ? `Remembered: ${prefs.join(", ")}` : "No saved preferences.";
+  } catch (error) {
+    pending.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

@@ -4,9 +4,11 @@ import logging
 from collections.abc import Iterator
 from dataclasses import asdict
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -59,6 +61,14 @@ def get_llm_client() -> GeminiClient:
         return get_llm()
     except LLMError as error:
         raise HTTPException(503, str(error)) from error
+
+
+PAGE = Path(__file__).parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+def page() -> FileResponse:
+    return FileResponse(PAGE)
 
 
 class SearchResponse(BaseModel):
