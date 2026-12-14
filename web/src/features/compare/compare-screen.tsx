@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Columns3 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { EmptyState } from "@/components/states/empty-state";
 import { WakingUpNotice } from "@/components/states/waking-up";
@@ -10,25 +9,27 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { searchJobs } from "@/lib/api/client";
-import { MODES, type Mode } from "@/lib/api/schemas";
+import { MODES, type Mode, type SearchResponse } from "@/lib/api/schemas";
 import { usePageParams } from "@/lib/hooks/use-page-params";
 import { ModeColumn } from "./mode-column";
 import { membership, summarize } from "./overlap";
+import { compareParams, TOP } from "./params";
 
-const TOP = 10;
 const EXAMPLES = ["backend internship python remote", "database internals postgres engineer"];
 
-function useModeSearch(q: string, mode: Mode) {
+/** All three rankings as rendered on the server, and the query they answer. */
+export type InitialCompare = { q: string; results: Record<Mode, SearchResponse> };
+
+function useModeSearch(q: string, mode: Mode, initial?: InitialCompare) {
   return useQuery({
     queryKey: ["compare", q, mode],
     enabled: q.length > 0,
-    queryFn: ({ signal }) =>
-      searchJobs(new URLSearchParams({ q, mode, limit: String(TOP) }), signal),
+    initialData: initial?.q === q ? initial.results[mode] : undefined,
+    queryFn: ({ signal }) => searchJobs(compareParams(q, mode), signal),
   });
 }
 
-export function CompareScreen() {
-  const router = useRouter();
+export function CompareScreen({ initial }: { initial?: InitialCompare }) {
   const q = (usePageParams("/compare").get("q") ?? "").trim().slice(0, 300);
   const [draft, setDraft] = useState(q);
   const [seen, setSeen] = useState(q);
@@ -38,9 +39,9 @@ export function CompareScreen() {
   }
 
   const queries = {
-    keyword: useModeSearch(q, "keyword"),
-    semantic: useModeSearch(q, "semantic"),
-    hybrid: useModeSearch(q, "hybrid"),
+    keyword: useModeSearch(q, "keyword", initial),
+    semantic: useModeSearch(q, "semantic", initial),
+    hybrid: useModeSearch(q, "hybrid", initial),
   };
   const { keyword, semantic, hybrid } = queries;
   const results =
@@ -55,8 +56,13 @@ export function CompareScreen() {
   const summary = results && summarize(results);
   const found = results && membership(results);
 
+  // See SearchScreen: the History API avoids a second render on the server.
   const run = (value: string) =>
-    router.replace(value ? `/compare?q=${encodeURIComponent(value)}` : "/compare");
+    window.history.replaceState(
+      null,
+      "",
+      value ? `/compare?q=${encodeURIComponent(value)}` : "/compare",
+    );
 
   return (
     <div>

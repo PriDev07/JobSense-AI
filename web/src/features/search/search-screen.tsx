@@ -2,7 +2,6 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Search, SearchX } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyState } from "@/components/states/empty-state";
 import { ErrorState } from "@/components/states/error-state";
@@ -10,7 +9,7 @@ import { WakingUpNotice } from "@/components/states/waking-up";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { JobCard } from "@/features/jobs/job-card";
-import { searchJobs } from "@/lib/api/client";
+import { searchJobs, type TimedSearch } from "@/lib/api/client";
 import { usePageParams } from "@/lib/hooks/use-page-params";
 import { FilterBar } from "./filter-bar";
 import { MODE_INFO, ModeToggle } from "./mode-toggle";
@@ -27,8 +26,10 @@ const EXAMPLES = [
   "react frontend junior",
 ];
 
-export function SearchScreen() {
-  const router = useRouter();
+/** The first page as rendered on the server, and the search it answers. */
+export type InitialSearch = { state: SearchState; page: TimedSearch };
+
+export function SearchScreen({ initial }: { initial?: InitialSearch }) {
   const state = parseSearchState(usePageParams("/"));
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -43,13 +44,12 @@ export function SearchScreen() {
     if (state.location !== location.trim()) setLocation(state.location);
   }
 
-  const update = useCallback(
-    (patch: Partial<SearchState>) => {
-      const current = parseSearchState(new URLSearchParams(window.location.search));
-      router.replace(`/${toPageQuery({ ...current, ...patch })}`, { scroll: false });
-    },
-    [router],
-  );
+  // The History API, not the router: a router navigation would render this page on the
+  // server again for every change, while the results are fetched here anyway.
+  const update = useCallback((patch: Partial<SearchState>) => {
+    const current = parseSearchState(new URLSearchParams(window.location.search));
+    window.history.replaceState(null, "", `/${toPageQuery({ ...current, ...patch })}`);
+  }, []);
 
   useEffect(() => {
     if (query.trim() === state.q && location.trim() === state.location) return;
@@ -75,6 +75,10 @@ export function SearchScreen() {
     queryKey: ["search", state],
     enabled: state.q.length > 0,
     initialPageParam: 0,
+    initialData:
+      initial && toPageQuery(initial.state) === toPageQuery(state)
+        ? { pages: [initial.page], pageParams: [0] }
+        : undefined,
     queryFn: async ({ pageParam, signal }) => {
       const started = performance.now();
       const data = await searchJobs(toApiParams(state, pageParam), signal);

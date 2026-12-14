@@ -84,17 +84,30 @@ export function getJob(id: number, signal?: AbortSignal) {
  * For server rendering. Gives up quickly and returns undefined, so that a sleeping
  * API never holds up the page: the browser then fetches and explains the wait.
  */
-export async function getJobOnServer(id: number) {
+async function requestOnServer<T>(schema: z.ZodType<T>, path: string): Promise<T | undefined> {
   // Inside Docker the server reaches the API by service name, not by the public URL.
   const base = process.env.API_INTERNAL_URL ?? API_URL;
   try {
     const init = { signal: AbortSignal.timeout(1500), cache: "no-store" as const };
-    const response = await send(`/jobs/${id}`, init, base);
-    return parse(jobDetailSchema, await response.json());
+    const response = await send(path, init, base);
+    return parse(schema, await response.json());
   } catch {
     return undefined;
   }
 }
+
+export function getJobOnServer(id: number) {
+  return requestOnServer(jobDetailSchema, `/jobs/${id}`);
+}
+
+/** A search and how long it took, or undefined if the API was not quick enough. */
+export async function searchOnServer(params: URLSearchParams) {
+  const started = performance.now();
+  const data = await requestOnServer(searchResponseSchema, `/search?${params}`);
+  return data && { ...data, latencyMs: Math.round(performance.now() - started) };
+}
+
+export type TimedSearch = NonNullable<Awaited<ReturnType<typeof searchOnServer>>>;
 
 export function getSimilarJobs(id: number, signal?: AbortSignal) {
   return request(similarResponseSchema, `/jobs/${id}/similar`, { signal });
