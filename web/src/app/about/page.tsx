@@ -8,8 +8,11 @@ export const metadata: Metadata = {
   description: "How JobSense ingests, searches and matches job postings.",
 };
 
+const REPO_URL = "https://github.com/PriDev07/JobSense-AI";
+
 export default function AboutPage() {
-  const repo = safeUrl(process.env.NEXT_PUBLIC_REPO_URL ?? "");
+  // `||`, not `??`: the Docker build passes an empty string when unset.
+  const repo = safeUrl(process.env.NEXT_PUBLIC_REPO_URL || REPO_URL);
   return (
     <div className="mx-auto max-w-3xl">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">How it works</h1>
