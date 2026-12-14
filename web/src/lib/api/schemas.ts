@@ -19,6 +19,8 @@ const jobSummaryShape = {
   tags: z.array(z.string()),
 };
 
+const jobSummarySchema = z.object(jobSummaryShape);
+
 export const scoresSchema = z.object({
   keyword: z
     .object({ rank: z.number(), ts_rank_cd: z.number(), matched_all_terms: z.boolean() })
@@ -104,7 +106,7 @@ export const chatHistorySchema = z.object({
       role: z.enum(["user", "assistant"]),
       text: z.string(),
       tool_calls: z.array(toolCallSchema),
-      jobs: z.array(resultSchema),
+      jobs: z.array(jobSummarySchema),
     }),
   ),
   preferences: preferencesSchema,
@@ -122,7 +124,7 @@ export const chatEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("tool_end"),
     call: toolCallSchema,
-    jobs: z.array(resultSchema),
+    jobs: z.array(jobSummarySchema),
     preferences: preferencesSchema,
   }),
   z.object({ type: z.literal("text"), delta: z.string() }),
