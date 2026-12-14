@@ -1,5 +1,6 @@
 import { GeistSans } from "geist/font/sans";
 import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import { Header } from "@/components/shell/header";
 import { Providers } from "./providers";
 import "./globals.css";
@@ -41,6 +42,7 @@ export default function RootLayout({
           </main>
           {sheet}
         </Providers>
+        <Analytics />
       </body>
     </html>
   );
