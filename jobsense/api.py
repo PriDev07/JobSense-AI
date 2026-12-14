@@ -5,13 +5,12 @@ import logging
 from collections.abc import Iterator
 from dataclasses import asdict
 from functools import lru_cache
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -89,14 +88,6 @@ def llm_http_error(context: str, error: LLMError) -> HTTPException:
     if error.rate_limited:
         return HTTPException(429, f"{context}: {error}", headers={"Retry-After": "60"})
     return HTTPException(502, f"{context}: {error}")
-
-
-PAGE = Path(__file__).parent / "static" / "index.html"
-
-
-@app.get("/", include_in_schema=False)
-def page() -> FileResponse:
-    return FileResponse(PAGE)
 
 
 class SearchResponse(BaseModel):
