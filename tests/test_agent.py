@@ -43,7 +43,7 @@ class ScriptedModel:
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(json.loads(request.content))
         content = {"role": "model", "parts": [self.parts.pop(0)]}
-        chunk = json.dumps({"candidates": [{"content": content}]})
+        chunk = json.dumps({"candidates": [{"content": content, "finishReason": "STOP"}]})
         return httpx.Response(200, text=f"data: {chunk}\n\n")
 
     def tool_result(self, index: int = -1) -> dict:
@@ -247,3 +247,18 @@ def test_stream_reports_model_failure_as_an_event(indexed: Engine, embedder) -> 
         Agent(session, llm, embedder).chat("s1", "hi")
 
     assert error.value.rate_limited
+
+
+@pytest.mark.parametrize("reason", ["MAX_TOKENS", None])
+def test_cut_off_reply_is_not_saved(indexed: Engine, embedder, reason: str | None) -> None:
+    candidate = {"content": {"role": "model", "parts": [say("I have saved your")]}}
+    if reason:
+        candidate["finishReason"] = reason
+    body = f"data: {json.dumps({'candidates': [candidate]})}\n\n"
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=body))
+    llm = GeminiClient("test", "k", httpx.Client(transport=transport))
+
+    with Session(indexed) as session:
+        with pytest.raises(LLMError, match="stopped early"):
+            Agent(session, llm, embedder).chat("s1", "hi")
+        assert session.scalars(select(ChatMessage)).all() == []

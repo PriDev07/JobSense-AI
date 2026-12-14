@@ -23,7 +23,7 @@ flowchart LR
     I --> DB[(Postgres 16<br/>pgvector + full text)]
     E --> DB
 
-    UI[Web page] --> API[FastAPI]
+    UI[Next.js app] --> API[FastAPI]
     API --> S["/search: keyword, semantic, hybrid"]
     API --> M["/match: extract, rank, rerank"]
     API --> C["/chat: agent with 3 tools"]
@@ -50,7 +50,7 @@ docker compose up -d --build
 docker compose run --rm api python -m jobsense.ingest --source all --limit 500
 ```
 
-Open <http://127.0.0.1:8000> (API docs at `/docs`). Search needs no key. `/match` and chat need a
+Open <http://localhost:3000> (API docs at <http://localhost:8000/docs>). Search needs no key. `/match` and chat need a
 free `GEMINI_API_KEY` in `.env`; set it before the second command, or run that command again.
 
 `--limit 500` keeps about 1,000 jobs, which embeds in a few minutes on a laptop. Drop it to ingest
@@ -70,10 +70,41 @@ uv run python -m jobsense.ingest --source all --limit 500
 uv run uvicorn jobsense.api:app
 ```
 
+Then start the web app as described in [Web app](#web-app).
+
 </details>
 
 `make` wraps the common tasks (`ingest`, `migrate`, `serve`, `test`, `lint`, `eval`, `results`).
 To run one inside Docker: `make ingest RUN="docker compose run --rm api"`.
+
+## Web app
+
+The frontend is a Next.js app in [`web/`](web/): search with shareable URLs, job detail, a
+side-by-side comparison of the three modes, profile matching, chat, evaluation and an about page.
+It needs Node 22 or newer and [pnpm](https://pnpm.io).
+
+```bash
+cd web && pnpm install && pnpm dev
+```
+
+`NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) is the only setting it needs; see
+`web/.env.example`. It holds no secrets. The API must list the app's address in `CORS_ORIGINS`.
+
+| Command | What it does |
+|---|---|
+| `pnpm lint` / `pnpm typecheck` | ESLint, Prettier and TypeScript |
+| `pnpm test` | Vitest component tests |
+| `pnpm build && pnpm e2e` | Playwright tests against a mocked API (uses installed Chrome locally) |
+
+Every API response is validated with Zod in `web/src/lib/api/`, the only code that calls the
+backend. The Content Security Policy allows only the app itself and the configured API.
+
+### Deploying the web app to Vercel
+
+Not deployed or tried. Import the repository in Vercel, set the root directory to `web`, and set
+`NEXT_PUBLIC_API_URL` to the public API address and `NEXT_PUBLIC_SITE_URL` to the Vercel address
+(both are read at build time, so redeploy after changing them). Then add the Vercel address to the
+API's `CORS_ORIGINS`. The API has to be hosted first; see [Deployment notes](#deployment-notes).
 
 ## How it works
 
@@ -114,8 +145,9 @@ contact details. JobSense does not store it.
 
 ### Chat agent
 
-`POST /chat` with `{"session_id": "...", "message": "..."}`. Tools: `search_jobs`, `get_job`,
-`save_preference`.
+`POST /chat` with `{"session_id": "...", "message": "..."}`, or `/chat/stream` for server-sent
+events. Tools: `search_jobs`, `get_job`, `save_preference`. `GET /chat/{session_id}` returns the
+history and `DELETE /chat/{session_id}/preferences/{key}` forgets a preference.
 
 - Messages, preferences and every tool call are stored in Postgres. The model sees the last 10
   turns.
@@ -192,7 +224,8 @@ model picks the right tool is a separate, opt-in check that needs a key:
 RUN_LIVE_TESTS=1 uv run pytest tests/test_agent_live.py
 ```
 
-CI runs ruff and pytest on every push, and builds the Docker setup and calls `/search`.
+CI runs ruff, pytest and the web checks on every push, and builds the Docker setup and calls both
+services. It has not run yet: the repository is not on GitHub.
 
 ## Deployment notes
 
@@ -205,8 +238,10 @@ Not deployed. The options below come from the providers' pages as of December 20
 - **Expect limits:** the free web service sleeps when idle and has 512 MB of RAM, which is tight for
   the API with the embedding model loaded.
 - **Not Render's free Postgres:** it expires 30 days after creation.
-- **Before making it public:** chat has no authentication and there is no rate limiting, so anyone
-  could use up the Gemini quota.
+- **Before making it public:** chat has no authentication; anyone with a session id can read that
+  conversation. `/match` and `/chat` are limited per client (`LLM_REQUESTS_PER_MINUTE`), which slows
+  but does not stop someone using up the Gemini quota. Behind a host's proxy, set
+  `FORWARDED_ALLOW_IPS` so that uvicorn sees real client addresses.
 
 ## What I'd do next
 
@@ -215,7 +250,7 @@ Not deployed. The options below come from the providers' pages as of December 20
 3. Collapse the same role across locations.
 4. Try a multilingual embedding model and measure it against the labels.
 5. Tune the ranking weights on queries held out from the reported ones.
-6. Schedule ingestion, and add authentication and rate limits.
+6. Schedule ingestion and add authentication.
 
 ## Data sources
 

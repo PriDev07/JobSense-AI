@@ -60,6 +60,8 @@ class GeminiClient:
         """Yield the reply's content parts as they arrive.
 
         Only failures before the first byte are retried: a half-sent reply cannot be.
+        A reply that does not end with finishReason STOP raises, so a cut-off answer
+        is never mistaken for a complete one.
         """
         url = f"{API_URL}/{self.model}:streamGenerateContent"
         for attempt in range(ATTEMPTS):
@@ -68,11 +70,15 @@ class GeminiClient:
                     "POST", url, params={"alt": "sse"}, headers=self._headers, json=body
                 ) as response:
                     if response.is_success:
+                        reason = None
                         for line in response.iter_lines():
                             if not line.startswith("data: "):
                                 continue
                             candidate = json.loads(line[6:]).get("candidates", [{}])[0]
+                            reason = candidate.get("finishReason", reason)
                             yield from candidate.get("content", {}).get("parts", [])
+                        if reason != "STOP":
+                            raise LLMError(f"Gemini stopped early ({reason or 'no reason given'})")
                         return
                     retryable = response.status_code == 429 or response.status_code >= 500
                     if not retryable or attempt == ATTEMPTS - 1:
