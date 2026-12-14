@@ -225,7 +225,7 @@ RUN_LIVE_TESTS=1 uv run pytest tests/test_agent_live.py
 ```
 
 CI runs ruff, pytest and the web checks on every push, and builds the Docker setup and calls both
-services. It has not run yet: the repository is not on GitHub.
+services.
 
 ## Deployment notes
 

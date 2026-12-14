@@ -21,6 +21,7 @@ dev = [
     "ruff>=0.6",
     # Postgres 16 + pgvector from a wheel, for machines without Docker.
     "pgserver==0.1.4",
+    "pyyaml>=6.0.4",
 ]
 
 [build-system]
