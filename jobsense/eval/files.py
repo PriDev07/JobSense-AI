@@ -18,6 +18,7 @@ RERANK_SHEET = EVAL_DIR / "to_label_rerank.csv"
 QRELS = EVAL_DIR / "qrels.csv"
 CORPUS = EVAL_DIR / "corpus.json"
 RESULTS = EVAL_DIR / "results.md"
+RESULTS_JSON = EVAL_DIR / "results.json"  # the same numbers, for the web app
 
 GRADES = (0, 1, 2)
 QREL_FIELDS = ["query_id", "job_key", "relevance", "title", "company", "url"]

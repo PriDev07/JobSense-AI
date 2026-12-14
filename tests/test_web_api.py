@@ -1,5 +1,6 @@
 """Endpoints added for the web app."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,6 +9,8 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from jobsense.api import app, get_embedder_factory, get_session
+from jobsense.eval import files
+from jobsense.eval.__main__ import evaluate, to_json
 from jobsense.ingest import ingest
 from jobsense.sources import Batch, RawJob
 
@@ -99,3 +102,20 @@ def test_cors_allows_only_listed_origins(client: TestClient) -> None:
 
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:3000"
     assert "access-control-allow-origin" not in other.headers
+
+
+def test_eval_results_are_served_only_when_they_exist(
+    client: TestClient, engine: Engine, embedder, monkeypatch, tmp_path
+) -> None:
+    path = tmp_path / "results.json"
+    monkeypatch.setattr(files, "RESULTS_JSON", path)
+    assert client.get("/eval/results").json() == {"available": False}
+
+    labels = {("q1", "demo/1"): 2}
+    with Session(engine) as session:
+        report = evaluate(session, {"q1": "python"}, labels, embedder)
+    path.write_text(json.dumps(to_json(report, {"q1": "python"}, {"active_jobs": 4})))
+
+    body = client.get("/eval/results").json()
+    assert body["available"] and body["queries_evaluated"] == 1
+    assert [m["mode"] for m in body["modes"]] == ["keyword", "semantic", "hybrid"]

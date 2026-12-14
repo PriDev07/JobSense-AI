@@ -27,6 +27,7 @@ from jobsense.agent import (
 from jobsense.config import get_settings
 from jobsense.db import make_engine
 from jobsense.embeddings import Embedder, get_embedder
+from jobsense.eval import files as eval_files
 from jobsense.jobs import JobDetail, SimilarJob, get_job, similar_jobs
 from jobsense.llm import GeminiClient, LLMError, get_llm
 from jobsense.match import (
@@ -321,3 +322,11 @@ def delete_preference_endpoint(
 ) -> dict[str, dict[str, str]]:
     delete_preference(session, session_id, key)
     return {"preferences": get_preferences(session, session_id)}
+
+
+@app.get("/eval/results")
+def eval_results_endpoint() -> dict:
+    """What `python -m jobsense.eval` last wrote. No numbers are computed here."""
+    if not eval_files.RESULTS_JSON.exists():
+        return {"available": False}
+    return json.loads(eval_files.RESULTS_JSON.read_text())

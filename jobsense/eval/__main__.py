@@ -144,6 +144,37 @@ def to_markdown(report: Report, queries: dict[str, str], context: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def to_json(report: Report, queries: dict[str, str], details: dict) -> dict:
+    """The same numbers as the Markdown report, for the web app."""
+    recall, ndcg, mrr = METRICS
+    return details | {
+        "available": True,
+        "queries_total": len(queries),
+        "queries_evaluated": len(report.scores),
+        "modes": [
+            {
+                "mode": mode,
+                "recall": mean(report, mode, recall),
+                "ndcg": mean(report, mode, ndcg),
+                "mrr": mean(report, mode, mrr),
+                "unjudged": report.unjudged[mode],
+            }
+            for mode in report.modes
+        ],
+        "per_query": [
+            {
+                "id": query_id,
+                "query": queries[query_id],
+                "relevant": report.relevant[query_id],
+                "ndcg": {mode: scores[mode][ndcg] for mode in report.modes},
+            }
+            for query_id, scores in report.scores.items()
+        ],
+        "no_relevant": report.no_relevant,
+        "unlabeled": report.unlabeled,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m jobsense.eval")
     parser.add_argument(
@@ -180,6 +211,13 @@ def main() -> None:
         context += f" Reranker `{llm.model}`, given the search query as the candidate."
     markdown = to_markdown(report, queries, context)
     files.RESULTS.write_text(markdown)
+    details = {
+        "active_jobs": fingerprint["active_jobs"],
+        "embedding_model": get_settings().embedding_model,
+        "reranker": llm.model if llm else None,
+        "matches_labeled_set": frozen.get("sha256") == fingerprint["sha256"],
+    }
+    files.RESULTS_JSON.write_text(json.dumps(to_json(report, queries, details), indent=2) + "\n")
     print(markdown)
 
 

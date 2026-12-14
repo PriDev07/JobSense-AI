@@ -132,3 +132,36 @@ export const chatEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), status: z.number(), message: z.string() }),
 ]);
 export type ChatEvent = z.infer<typeof chatEventSchema>;
+
+const metricRowSchema = z.object({
+  mode: z.string(),
+  recall: z.number(),
+  ndcg: z.number(),
+  mrr: z.number(),
+  unjudged: z.number(),
+});
+
+export const evalResultsSchema = z.discriminatedUnion("available", [
+  z.object({ available: z.literal(false) }),
+  z.object({
+    available: z.literal(true),
+    active_jobs: z.number(),
+    embedding_model: z.string(),
+    reranker: z.string().nullable(),
+    matches_labeled_set: z.boolean(),
+    queries_total: z.number(),
+    queries_evaluated: z.number(),
+    modes: z.array(metricRowSchema),
+    per_query: z.array(
+      z.object({
+        id: z.string(),
+        query: z.string(),
+        relevant: z.number(),
+        ndcg: z.record(z.string(), z.number()),
+      }),
+    ),
+    no_relevant: z.array(z.string()),
+    unlabeled: z.array(z.string()),
+  }),
+]);
+export type EvalResults = Extract<z.infer<typeof evalResultsSchema>, { available: true }>;

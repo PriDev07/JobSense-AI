@@ -4,6 +4,7 @@ import { ApiError } from "./errors";
 import {
   chatEventSchema,
   chatHistorySchema,
+  evalResultsSchema,
   jobDetailSchema,
   matchResponseSchema,
   preferencesResponseSchema,
@@ -69,6 +70,10 @@ export async function isServerAwake(): Promise<boolean> {
 
 export function searchJobs(params: URLSearchParams, signal?: AbortSignal) {
   return request(searchResponseSchema, `/search?${params}`, { signal });
+}
+
+export function getEvalResults(signal?: AbortSignal) {
+  return request(evalResultsSchema, "/eval/results", { signal });
 }
 
 export function getJob(id: number, signal?: AbortSignal) {
