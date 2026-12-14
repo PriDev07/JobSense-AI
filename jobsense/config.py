@@ -1,0 +1,28 @@
+"""Settings, read from environment variables and an optional .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://jobsense:jobsense@localhost:5432/jobsense"
+
+    embedding_provider: str = "local"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    # Fixes the width of jobs.embedding. Changing it requires a new migration.
+    embedding_dim: int = 384
+    model_cache_dir: Path = Path("data/models")
+
+    greenhouse_boards: str = (
+        "stripe,databricks,anthropic,cloudflare,gitlab,datadog,mongodb,"
+        "elastic,figma,reddit,coinbase,brex,vercel,scaleai"
+    )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
