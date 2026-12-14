@@ -2,7 +2,7 @@
 
 Hybrid job search and matching engine with an LLM agent layer and an evaluation harness.
 
-Work in progress. Phases 1 (data and schema) and 2 (search) are done.
+Work in progress. Search works; the evaluation harness is built and waiting for hand labels, so there are no results yet.
 
 ## Run
 
@@ -45,6 +45,24 @@ SQL. Every result carries its rank and score from each list that found it. Inter
 
 Embeddings default to a local `bge-small-en-v1.5`. A Gemini option is described in
 `.env.example`; it is covered by mocked tests only and has not been run against the live API.
+
+## Evaluate
+
+30 queries in `eval/queries.jsonl`, scored by recall@10, nDCG@10 and MRR for each mode.
+
+```bash
+uv run python -m jobsense.eval.label export   # pool the top 10 of each mode into eval/to_label.csv
+uv run python -m jobsense.eval.label save     # after labeling by hand: writes eval/qrels.csv
+uv run python -m jobsense.eval                # writes eval/results.md
+```
+
+Labels are made by hand following `eval/LABELING.md`; nothing is auto-labeled. The sheet is shuffled
+and does not say which mode found a job.
+
+Feeds change daily, so the labeled job set is frozen with
+`python -m jobsense.eval.snapshot save` and restored with `... load`. The snapshot holds other
+people's posting text and is not committed, so a fresh clone can run the harness but cannot
+reproduce these exact numbers.
 
 ## Test
 
