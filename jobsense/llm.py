@@ -15,7 +15,9 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class LLMError(RuntimeError):
-    pass
+    def __init__(self, message: str, rate_limited: bool = False) -> None:
+        super().__init__(message)
+        self.rate_limited = rate_limited
 
 
 class GeminiClient:
@@ -45,7 +47,10 @@ class GeminiClient:
                     return response.json()
                 retryable = response.status_code == 429 or response.status_code >= 500
                 if not retryable or attempt == ATTEMPTS - 1:
-                    raise LLMError(f"Gemini returned HTTP {response.status_code}")
+                    raise LLMError(
+                        f"Gemini returned HTTP {response.status_code}",
+                        rate_limited=response.status_code == 429,
+                    )
             time.sleep(self._backoff * 2**attempt)
         raise AssertionError("unreachable")
 

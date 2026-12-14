@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     model_cache_dir: Path = Path("data/models")
 
+    # Per client, for /match and /chat. 0 turns the limit off.
+    llm_requests_per_minute: int = 10
+
     # Browser origins allowed to call the API, comma separated.
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 

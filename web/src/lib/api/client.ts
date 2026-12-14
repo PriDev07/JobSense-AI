@@ -57,6 +57,16 @@ const json = (body: unknown, signal?: AbortSignal): RequestInit => ({
   signal,
 });
 
+/** True if the server answers quickly, i.e. it is awake and merely busy. */
+export async function isServerAwake(): Promise<boolean> {
+  try {
+    await send("/health", { signal: AbortSignal.timeout(2500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function searchJobs(params: URLSearchParams, signal?: AbortSignal) {
   return request(searchResponseSchema, `/search?${params}`, { signal });
 }

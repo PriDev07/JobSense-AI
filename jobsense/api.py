@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from jobsense.match import (
     rank_jobs,
     rerank,
 )
+from jobsense.ratelimit import llm_rate_limit
 from jobsense.search import Filters, Mode, Result, Sort, search_page
 
 app = FastAPI(title="JobSense")
@@ -71,6 +72,13 @@ def get_llm_client() -> GeminiClient:
         return get_llm()
     except LLMError as error:
         raise HTTPException(503, str(error)) from error
+
+
+def llm_http_error(context: str, error: LLMError) -> HTTPException:
+    """Gemini's own rate limit is passed on as 429, so clients can say so."""
+    if error.rate_limited:
+        return HTTPException(429, f"{context}: {error}", headers={"Retry-After": "60"})
+    return HTTPException(502, f"{context}: {error}")
 
 
 PAGE = Path(__file__).parent / "static" / "index.html"
@@ -153,11 +161,23 @@ def similar_endpoint(
 
 
 class MatchRequest(BaseModel):
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=20000)]
+    """Either pasted text, or a profile the user has already reviewed and edited."""
+
+    text: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=20000)]
+        | None
+    ) = None
+    profile: Profile | None = None
     rerank: bool = True
     remote: bool | None = None
     location: str | None = Field(default=None, max_length=100)
     limit: int = Field(default=10, ge=1, le=RERANK_DEPTH)
+
+    @model_validator(mode="after")
+    def one_input(self) -> "MatchRequest":
+        if (self.text is None) == (self.profile is None):
+            raise ValueError("send either 'text' or 'profile'")
+        return self
 
 
 class MatchResponse(BaseModel):
@@ -167,7 +187,7 @@ class MatchResponse(BaseModel):
     results: list[Match]
 
 
-@app.post("/match")
+@app.post("/match", dependencies=[Depends(llm_rate_limit)])
 def match_endpoint(
     request: MatchRequest,
     session: Annotated[Session, Depends(get_session)],
@@ -175,10 +195,12 @@ def match_endpoint(
     llm: Annotated[GeminiClient, Depends(get_llm_client)],
 ) -> MatchResponse:
     """The pasted text is sent to Gemini and is neither stored nor logged here."""
-    try:
-        profile = extract_profile(llm, request.text)
-    except LLMError as error:
-        raise HTTPException(502, f"profile extraction failed: {error}") from error
+    profile = request.profile
+    if profile is None:
+        try:
+            profile = extract_profile(llm, request.text)
+        except LLMError as error:
+            raise llm_http_error("profile extraction failed", error) from error
     ranked = rank_jobs(
         session,
         profile,
@@ -223,7 +245,7 @@ class ChatResponse(BaseModel):
     preferences: dict[str, str]
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(llm_rate_limit)])
 def chat_endpoint(
     request: ChatRequest,
     session: Annotated[Session, Depends(get_session)],
@@ -234,7 +256,7 @@ def chat_endpoint(
     try:
         turn = Agent(session, llm, embedder_factory()).chat(request.session_id, request.message)
     except LLMError as error:
-        raise HTTPException(502, f"chat failed: {error}") from error
+        raise llm_http_error("chat failed", error) from error
     return ChatResponse(
         **asdict(turn) | {"jobs": turn.jobs},
         preferences=get_preferences(session, request.session_id),

@@ -7,6 +7,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from jobsense.api import app, get_embedder_factory, get_llm_client, get_session
+from jobsense.config import get_settings
 from jobsense.eval import files, label
 from jobsense.eval.__main__ import RERANKED, evaluate, llm_reranker, to_markdown
 from jobsense.ingest import ingest
@@ -189,3 +190,37 @@ def test_extra_sheet_only_has_unseen_rows(indexed: Engine, embedder, monkeypatch
         "demo/2",
         "demo/3",
     ]
+
+
+def test_match_accepts_an_edited_profile_without_extraction(indexed: Engine, embedder) -> None:
+    llm, sent = fake_llm()
+
+    body = post_match(indexed, embedder, llm, text=None, profile=PROFILE, rerank=False).json()
+
+    assert sent == [] and body["profile"] == PROFILE
+    assert body["results"][0]["tags"] == []
+
+
+def test_match_needs_exactly_one_input(indexed: Engine, embedder) -> None:
+    llm, _ = fake_llm()
+
+    assert post_match(indexed, embedder, llm, profile=PROFILE).status_code == 422
+    assert post_match(indexed, embedder, llm, text=None).status_code == 422
+
+
+def test_gemini_rate_limit_is_passed_on(indexed: Engine, embedder) -> None:
+    llm, _ = fake_llm(429, 429, 429, 429)
+
+    response = post_match(indexed, embedder, llm)
+
+    assert response.status_code == 429 and response.headers["Retry-After"] == "60"
+
+
+def test_per_client_limit(indexed: Engine, embedder, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "llm_requests_per_minute", 1)
+    llm, _ = fake_llm(PROFILE)
+
+    assert post_match(indexed, embedder, llm, rerank=False).status_code == 200
+    blocked = post_match(indexed, embedder, llm, rerank=False)
+
+    assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 0

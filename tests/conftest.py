@@ -16,6 +16,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, text
 
+from jobsense import ratelimit
 from jobsense.config import get_settings
 from jobsense.db import make_engine
 
@@ -83,3 +84,8 @@ class FakeEmbedder:
 @pytest.fixture
 def embedder() -> FakeEmbedder:
     return FakeEmbedder()
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limit() -> None:
+    ratelimit.reset()

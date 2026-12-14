@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from jobsense.embeddings import Embedder
+from jobsense.jobs import JobSummary, summary_fields
 from jobsense.llm import GeminiClient
 from jobsense.models import Company, Job
 from jobsense.search import Filters, keyword_search, semantic_search
@@ -88,14 +89,7 @@ class Breakdown(BaseModel):
     seniority_mismatch: bool
 
 
-class Match(BaseModel):
-    id: int
-    title: str
-    company: str
-    location: str
-    remote: bool
-    url: str
-    source: str
+class Match(JobSummary):
     score: float
     breakdown: Breakdown
     why: str | None = None
@@ -148,13 +142,7 @@ def rank_jobs(
             - SENIORITY_PENALTY * mismatch
         )
         match = Match(
-            id=job.id,
-            title=job.title,
-            company=company,
-            location=job.location,
-            remote=job.remote,
-            url=job.url,
-            source=job.source,
+            **summary_fields(job, company),
             score=score,
             breakdown=Breakdown(
                 cosine_similarity=similarity,
