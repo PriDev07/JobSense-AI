@@ -11,15 +11,25 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getJob } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import type { JobDetail as Job } from "@/lib/api/schemas";
 import { safeUrl } from "@/lib/format";
 import { JobMeta } from "./job-meta";
 import { SimilarJobs } from "./similar-jobs";
 
-export function JobDetail({ id, Heading = "h1" }: { id: number; Heading?: React.ElementType }) {
+export function JobDetail({
+  id,
+  Heading = "h1",
+  initialData,
+}: {
+  id: number;
+  Heading?: React.ElementType;
+  initialData?: Job;
+}) {
   const job = useQuery({
     queryKey: ["job", id],
     queryFn: ({ signal }) => getJob(id, signal),
     enabled: Number.isSafeInteger(id),
+    initialData,
   });
   const title = job.data?.title;
 

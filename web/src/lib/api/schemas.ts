@@ -2,6 +2,9 @@ import { z } from "zod";
 
 // Mirrors the Pydantic models in jobsense/. Every response is parsed with these.
 
+// Zod otherwise probes `new Function`, which the Content Security Policy blocks and logs.
+z.config({ jitless: true });
+
 export const modeSchema = z.enum(["keyword", "semantic", "hybrid"]);
 export type Mode = z.infer<typeof modeSchema>;
 export const MODES = modeSchema.options;

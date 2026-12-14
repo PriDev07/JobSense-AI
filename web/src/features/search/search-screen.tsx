@@ -167,6 +167,7 @@ export function SearchScreen() {
           </EmptyState>
         ) : (
           <>
+            <h2 className="sr-only">Results</h2>
             <ul className="space-y-3">
               {jobs.map((job) => (
                 <li key={job.id}>

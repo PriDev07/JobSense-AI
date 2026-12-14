@@ -8,8 +8,9 @@ import { EmptyState } from "@/components/states/empty-state";
 import { WakingUpNotice } from "@/components/states/waking-up";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { searchJobs } from "@/lib/api/client";
-import type { Mode } from "@/lib/api/schemas";
+import { MODES, type Mode } from "@/lib/api/schemas";
 import { usePageParams } from "@/lib/hooks/use-page-params";
 import { ModeColumn } from "./mode-column";
 import { membership, summarize } from "./overlap";
@@ -50,6 +51,7 @@ export function CompareScreen() {
           hybrid: hybrid.data.results,
         }
       : null;
+  const failed = Object.values(queries).some((query) => query.isError);
   const summary = results && summarize(results);
   const found = results && membership(results);
 
@@ -97,9 +99,10 @@ export function CompareScreen() {
           </EmptyState>
         ) : (
           <>
-            <div aria-live="polite">
+            <div aria-live="polite" className="mb-6 min-h-44 sm:min-h-24">
+              {!summary && !failed && <Skeleton className="h-44 w-full sm:h-24" />}
               {summary && (
-                <div className="bg-muted mb-6 rounded-xl p-4 text-sm">
+                <div className="bg-muted rounded-xl p-4 text-sm">
                   <p className="font-medium">
                     {summary.distinct} different jobs across the three lists: {summary.allThree} in
                     all three, {summary.two} in two, {summary.one} in only one.
@@ -113,9 +116,15 @@ export function CompareScreen() {
               )}
             </div>
             <div className="grid gap-8 lg:grid-cols-3 lg:gap-4">
-              <ModeColumn mode="keyword" query={keyword} found={found} />
-              <ModeColumn mode="semantic" query={semantic} found={found} />
-              <ModeColumn mode="hybrid" query={hybrid} found={found} />
+              {MODES.map((mode) => (
+                <ModeColumn
+                  key={mode}
+                  mode={mode}
+                  query={queries[mode]}
+                  found={found}
+                  waiting={!results && !failed}
+                />
+              ))}
             </div>
           </>
         )}

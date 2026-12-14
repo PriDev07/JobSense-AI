@@ -27,7 +27,7 @@ export function ArchitectureDiagram() {
         <li key={stage.title}>
           {index > 0 && <ArrowDown aria-hidden className="text-muted-foreground mx-auto my-2" />}
           <div className="bg-card rounded-xl border p-4">
-            <h3 className="mb-2 text-sm font-medium">{stage.title}</h3>
+            <h2 className="mb-2 text-sm font-medium">{stage.title}</h2>
             <ul className="grid gap-2 sm:grid-cols-2">
               {stage.nodes.map((node) => (
                 <li key={node} className="bg-muted rounded-lg px-3 py-2 text-sm">

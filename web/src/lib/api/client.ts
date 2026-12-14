@@ -19,10 +19,10 @@ export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:800
   "",
 );
 
-async function send(path: string, init?: RequestInit): Promise<Response> {
+async function send(path: string, init?: RequestInit, base = API_URL): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, init);
+    response = await fetch(`${base}${path}`, init);
   } catch (error) {
     // Aborted requests must stay recognisable so they are not shown as failures.
     if (error instanceof Error && error.name === "AbortError") throw error;
@@ -78,6 +78,22 @@ export function getEvalResults(signal?: AbortSignal) {
 
 export function getJob(id: number, signal?: AbortSignal) {
   return request(jobDetailSchema, `/jobs/${id}`, { signal });
+}
+
+/**
+ * For server rendering. Gives up quickly and returns undefined, so that a sleeping
+ * API never holds up the page: the browser then fetches and explains the wait.
+ */
+export async function getJobOnServer(id: number) {
+  // Inside Docker the server reaches the API by service name, not by the public URL.
+  const base = process.env.API_INTERNAL_URL ?? API_URL;
+  try {
+    const init = { signal: AbortSignal.timeout(1500), cache: "no-store" as const };
+    const response = await send(`/jobs/${id}`, init, base);
+    return parse(jobDetailSchema, await response.json());
+  } catch {
+    return undefined;
+  }
 }
 
 export function getSimilarJobs(id: number, signal?: AbortSignal) {

@@ -17,5 +17,8 @@ export default defineConfig({
     command: "pnpm exec next start -p 3100",
     url: "http://localhost:3100",
     reuseExistingServer: false,
+    // Server rendering cannot be mocked from the browser; point it at a dead port so
+    // tests never read a real API that happens to be running.
+    env: { API_INTERNAL_URL: "http://127.0.0.1:9" },
   },
 });

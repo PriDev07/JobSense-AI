@@ -16,10 +16,13 @@ export function ModeColumn({
   mode,
   query,
   found,
+  waiting,
 }: {
   mode: Mode;
   query: UseQueryResult<SearchResponse>;
   found: Map<number, Mode[]> | null;
+  /** True until every column can be shown, so nothing shifts afterwards. */
+  waiting: boolean;
 }) {
   const { label, help } = MODE_INFO[mode];
   return (
@@ -28,7 +31,7 @@ export function ModeColumn({
         {label}
       </h2>
       <p className="text-muted-foreground mb-3 text-sm lg:min-h-10">{help}</p>
-      {query.isPending ? (
+      {query.isPending || (waiting && !query.isError) ? (
         <ResultSkeletons count={3} />
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => query.refetch()} />

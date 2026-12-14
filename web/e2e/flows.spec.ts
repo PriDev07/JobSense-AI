@@ -43,8 +43,13 @@ test("search is shareable and survives opening a job", async ({ page }) => {
 test("the slash key focuses search", async ({ page }) => {
   await mockApi(page);
   await page.goto("/");
-  await page.locator("body").press("/");
-  await expect(page.getByRole("searchbox", { name: "Search jobs" })).toBeFocused();
+  // The listener is attached on hydration, so retry until it is there.
+  await expect(async () => {
+    await page.locator("body").press("/");
+    await expect(page.getByRole("searchbox", { name: "Search jobs" })).toBeFocused({
+      timeout: 200,
+    });
+  }).toPass();
 });
 
 test("a job link opens a full page", async ({ page }) => {

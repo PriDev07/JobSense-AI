@@ -110,6 +110,7 @@ export function MatchScreen() {
               onApply={() => match.mutate({ profile, rerank, limit: LIMIT })}
             />
             <section aria-label="Matching jobs" aria-busy={match.isPending}>
+              <h2 className="sr-only">Matching jobs</h2>
               <p aria-live="polite" className="text-muted-foreground mb-3 text-sm">
                 {match.isPending
                   ? "Ranking again…"
