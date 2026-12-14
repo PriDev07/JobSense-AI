@@ -6,6 +6,8 @@ it by keyword, by meaning, or both; ranks jobs against a pasted resume; and offe
 that remembers preferences. It also includes an evaluation harness, so that "which search is
 better" can be answered with hand labels rather than impressions.
 
+**Live demo:** <https://job-sense-ai-neon.vercel.app>
+
 **Status:** everything below runs. The relevance labels are still being written, so **there are no
 quality results yet**.
 
@@ -101,10 +103,9 @@ backend. The Content Security Policy allows only the app itself and the configur
 
 ### Deploying the web app to Vercel
 
-Not deployed or tried. Import the repository in Vercel, set the root directory to `web`, and set
-`NEXT_PUBLIC_API_URL` to the public API address and `NEXT_PUBLIC_SITE_URL` to the Vercel address
-(both are read at build time, so redeploy after changing them). Then add the Vercel address to the
-API's `CORS_ORIGINS`. The API has to be hosted first; see [Deployment notes](#deployment-notes).
+Import the repository in Vercel, set the root directory to `web`, and set `NEXT_PUBLIC_API_URL` to
+the public API address and `NEXT_PUBLIC_SITE_URL` to the Vercel address (both are read at build
+time, so redeploy after changing them). Then add the Vercel address to the API's `CORS_ORIGINS`.
 
 ## How it works
 
@@ -229,19 +230,20 @@ services.
 
 ## Deployment notes
 
-Not deployed. The options below come from the providers' pages as of December 2026 and are untested.
+The demo runs the web app on Vercel and the API, built from the `Dockerfile`, on a small Linux
+server behind an HTTPS reverse proxy, with [Neon](https://neon.com/pricing) as the database.
+Ingestion is run by hand, so its listings age.
 
-- **Suggested:** a [Render](https://render.com/docs/free) free web service built from the
-  `Dockerfile`, with a [Neon](https://neon.com/pricing) free Postgres, which includes pgvector. Set
-  `DATABASE_URL` (with the `postgresql+psycopg://` prefix) and `GEMINI_API_KEY`, and run ingestion
-  from your own machine against the Neon URL.
-- **Expect limits:** the free web service sleeps when idle and has 512 MB of RAM, which is tight for
-  the API with the embedding model loaded.
-- **Not Render's free Postgres:** it expires 30 days after creation.
-- **Before making it public:** chat has no authentication; anyone with a session id can read that
-  conversation. `/match` and `/chat` are limited per client (`LLM_REQUESTS_PER_MINUTE`), which slows
-  but does not stop someone using up the Gemini quota. Behind a host's proxy, set
-  `FORWARDED_ALLOW_IPS` so that uvicorn sees real client addresses.
+- **The API needs HTTPS**, because browsers block a page on `https` from calling plain `http`.
+- **Database:** set `DATABASE_URL` with the `postgresql+psycopg://` prefix. Migrations run when the
+  container starts.
+- **A free alternative**, not tried: a [Render](https://render.com/docs/free) free web service in
+  place of the server. It sleeps when idle, and its 512 MB of RAM is tight for the API with the
+  embedding model loaded.
+- **Security:** chat has no authentication, so anyone with a session id can read that
+  conversation. `/match` and `/chat` are rate limited, which slows but does not stop someone using
+  up the Gemini quota. Behind a proxy all visitors share one limit unless `FORWARDED_ALLOW_IPS` is
+  set.
 
 ## What I'd do next
 
